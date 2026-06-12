@@ -132,3 +132,143 @@ class LocketAPI:
             return response.json()
         else:
             raise Exception(f'API request failed with status code {response.status_code}: {response.text}')
+
+    def upload_to_firebase(self, local_file_path, firebase_uid, is_video=False):
+        """Uploads a file to Locket's Firebase Storage bucket 'locket-img'
+
+        Args:
+            local_file_path (str): Path to the local file to upload.
+            firebase_uid (str): Firebase localId of the user.
+            is_video (bool): True if uploading a video, False if image.
+
+        Returns:
+            str: Public GCS download URL for the uploaded file.
+        """
+        import os
+        import random
+        import string
+        import urllib.parse
+
+        if not os.path.exists(local_file_path):
+            raise FileNotFoundError(f"File not found: {local_file_path}")
+
+        # Create a random 20-character filename
+        chars = string.ascii_letters + string.digits
+        rand_name = ''.join(random.choices(chars, k=20))
+        ext = ".mp4" if is_video else ".webp"
+        nameimg = f"{rand_name}{ext}"
+
+        # Choose the path inside Firebase Storage
+        if is_video:
+            destination_path = f"users/{firebase_uid}/moments/{nameimg}"
+            content_type = "video/mp4"
+        else:
+            destination_path = f"users/{firebase_uid}/moments/thumbnails/{nameimg}"
+            content_type = "image/webp"
+
+        bucket_name = "locket-img"
+
+        # 1. Start resumable session
+        init_url = f"https://firebasestorage.googleapis.com/v0/b/{bucket_name}/o?uploadType=resumable&name={urllib.parse.quote(destination_path, safe='')}"
+
+        init_headers = {
+            'content-type': 'application/json; charset=UTF-8',
+            'authorization': f'Bearer {self.token}',
+            'x-goog-upload-protocol': 'resumable',
+            'accept': '*/*',
+            'x-goog-upload-command': 'start',
+            'x-goog-upload-content-length': str(os.path.getsize(local_file_path)),
+            'accept-language': 'vi-VN,vi;q=0.9',
+            'x-firebase-storage-version': 'ios/10.13.0',
+            'user-agent': 'com.locket.Locket/1.43.1 iPhone/17.3 hw/iPhone15_3 (GTMSUF/1)',
+            'x-goog-upload-content-type': content_type,
+            'x-firebase-gmpid': '1:641029076083:ios:cc8eb46290d69b234fa606'
+        }
+
+        init_data = {
+            "name": destination_path,
+            "contentType": content_type,
+            "metadata": {
+                "creator": firebase_uid,
+                "visibility": "private"
+            }
+        }
+
+        init_res = requests.post(init_url, headers=init_headers, json=init_data)
+        if not init_res.ok:
+            raise Exception(f"Firebase Storage upload initialization failed: {init_res.status_code} {init_res.text}")
+
+        # Extract upload URL
+        upload_url = init_res.headers.get("X-Goog-Upload-URL")
+        if not upload_url:
+            raise Exception("Failed to get X-Goog-Upload-URL from Firebase Storage initialization headers")
+
+        # 2. Upload file bytes
+        upload_headers = {
+            'content-type': 'application/octet-stream',
+            'x-goog-upload-protocol': 'resumable',
+            'x-goog-upload-command': 'upload, finalize',
+            'x-goog-upload-offset': '0'
+        }
+
+        with open(local_file_path, "rb") as f:
+            upload_res = requests.put(upload_url, headers=upload_headers, data=f)
+
+        if not upload_res.ok:
+            raise Exception(f"Firebase Storage file body upload failed: {upload_res.status_code} {upload_res.text}")
+
+        # 3. Retrieve token and build public URL
+        result_json = upload_res.json()
+        download_token = result_json.get("downloadTokens")
+        if not download_token:
+            raise Exception("Upload succeeded but no downloadTokens returned in metadata")
+
+        encoded_path = urllib.parse.quote(destination_path, safe='')
+        download_url = f"https://firebasestorage.googleapis.com/v0/b/{bucket_name}/o/{encoded_path}?alt=media&token={download_token}"
+        return download_url
+
+    def post_moment(self, thumbnail_url, video_url=None, caption="", recipients=None, sent_to_all=None):
+        """Posts a moment to Locket feed
+
+        Args:
+            thumbnail_url (str): Public URL of the photo (or video thumbnail).
+            video_url (str, optional): Public URL of the video (.mp4). None if photo.
+            caption (str, optional): Caption text.
+            recipients (list, optional): List of friend UIDs.
+            sent_to_all (bool, optional): Whether to share with all friends.
+
+        Returns:
+            dict: API response JSON if successful.
+        """
+        data = {
+            "caption": caption,
+            "thumbnail_url": thumbnail_url
+        }
+
+        if video_url:
+            data["video_url"] = video_url
+
+        if recipients is not None:
+            data["recipients"] = recipients
+        else:
+            data["recipients"] = []
+
+        if sent_to_all is not None:
+            data["sent_to_all"] = sent_to_all
+        else:
+            data["sent_to_all"] = True
+
+        request_payload = {
+            "data": data
+        }
+
+        response = requests.post(
+            'https://api.locketcamera.com/postMoment',
+            headers=self.headers,
+            json=request_payload
+        )
+
+        if response.ok:
+            return response.json()
+        else:
+            raise Exception(f'postMoment failed with status code {response.status_code}: {response.text}')
