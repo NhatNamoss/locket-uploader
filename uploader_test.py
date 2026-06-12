@@ -13,7 +13,7 @@ def main():
 
     # 1. Login
     print("Logging in to Locket...")
-    auth = Auth('sluffy1612@gmail.com', '0905563937')
+    auth = Auth('your_email@example.com', 'your_password')
     token = auth.get_token()
     api = LocketAPI(token)
 

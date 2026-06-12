@@ -6,7 +6,11 @@ from flask import Flask, request, jsonify, render_template_string
 # Import Auth and LocketAPI from our local package
 # We append parent path to sys.path just in case
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from locket import Auth, LocketAPI
+try:
+    from locket import Auth, LocketAPI
+except ImportError:
+    from auth import Auth
+    from api import LocketAPI
 
 app = Flask(__name__)
 app.secret_key = os.urandom(24)
